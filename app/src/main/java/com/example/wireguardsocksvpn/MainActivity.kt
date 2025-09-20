@@ -1,73 +1,78 @@
 package com.example.wireguardsocksvpn
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.BroadcastReceiver
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import android.os.Bundle
 import android.util.Log
 import android.widget.Button
 import android.widget.TextView
-import java.text.SimpleDateFormat
-import java.util.*
-
-// ... (keep the imports and class declaration)
+import android.widget.ScrollView
 
 class MainActivity : AppCompatActivity() {
     private lateinit var btnConnect: Button
     private lateinit var tvStatus: TextView
     private lateinit var tvLog: TextView
+private lateinit var scrollView: ScrollView
 
-    private val vpnIntent: Intent by lazy {
-        Intent(this, VpnService::class.java)
+    private val vpnStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val connected = intent?.getBooleanExtra("connected", false) ?: false
+            logMessage("VPN status received: connected=$connected")
+            updateUi(connected)
+        }
     }
 
-    // Create a BroadcastReceiver to get updates from the VPN service
-    private val vpnUpdateReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                "VPN_STATUS_UPDATE" -> {
-                    val isConnected = intent.getBooleanExtra("isConnected", false)
-                    val message = intent.getStringExtra("message")
-                    message?.let { logMessage(it) }
-                    updateUi(isConnected)
-                }
-            }
-        }
+companion object {
+        private const val VPN_PERMISSION_REQUEST_CODE = 1001
+        const val TAG = "MainActivity"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        btnConnect = findViewById(R.id.btnConnect)
+btnConnect = findViewById(R.id.btnConnect)
         tvStatus = findViewById(R.id.tvStatus)
         tvLog = findViewById(R.id.tvLog)
+        scrollView = findViewById(R.id.svLog)
+        findViewById<Button>(R.id.btnSettings)?.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
 
         btnConnect.setOnClickListener {
-            if (isVpnActive()) {
+            if (isServiceRunning()) {
                 stopVpn()
             } else {
                 startVpn()
             }
         }
-
-        updateUi(false)
-
-        // Register the broadcast receiver
-        val filter = IntentFilter().apply {
-            addAction("VPN_STATUS_UPDATE")
-        }
-        registerReceiver(vpnUpdateReceiver, filter)
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        unregisterReceiver(vpnUpdateReceiver)
+override fun onResume() {
+        super.onResume()
+        registerReceiver(vpnStatusReceiver, IntentFilter(MyVpnService.ACTION_STATUS))
+        // Request the current status from the VpnService
+        val statusIntent = Intent(this, MyVpnService::class.java).apply {
+            action = MyVpnService.ACTION_REQUEST_STATUS
+        }
+        startService(statusIntent)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        unregisterReceiver(vpnStatusReceiver)
+    }
+
+    private fun isServiceRunning(): Boolean {
+        // This is a simple check; a more robust solution would involve binding to the service.
+        // For this example, we'll rely on the VPN status broadcast.
+        return isVpnActive()
     }
 
     private fun isVpnActive(): Boolean {
@@ -79,29 +84,45 @@ class MainActivity : AppCompatActivity() {
         } ?: false
     }
 
-    private fun startVpn() {
+private fun startVpn() {
         logMessage("Requesting VPN connection...")
         val intent = android.net.VpnService.prepare(this)
         if (intent != null) {
-            startActivityForResult(intent, 0)
+            startActivityForResult(intent, VPN_PERMISSION_REQUEST_CODE)
         } else {
-            onActivityResult(0, RESULT_OK, null)
+            // Permission already granted, start service directly
+            startVpnService()
         }
     }
 
-    private fun stopVpn() {
+private fun startVpnService() {
+        val serviceIntent = Intent(this, MyVpnService::class.java).apply {
+            action = MyVpnService.ACTION_START
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
+        }
+    }
+
+private fun stopVpn() {
         logMessage("Stopping VPN...")
-        stopService(vpnIntent)
-        updateUi(false)
+        val serviceIntent = Intent(this, MyVpnService::class.java).apply {
+            action = MyVpnService.ACTION_STOP
+        }
+        startService(serviceIntent)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode == RESULT_OK) {
-            logMessage("VPN permission granted, starting service...")
-            startService(vpnIntent)
-        } else {
-            logMessage("VPN permission denied")
+if (requestCode == VPN_PERMISSION_REQUEST_CODE) {
+            if (resultCode == RESULT_OK) {
+                logMessage("VPN permission granted, starting service...")
+                startVpnService()
+            } else {
+                logMessage("VPN permission denied")
+            }
         }
     }
 
@@ -109,7 +130,7 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread {
             if (isConnected) {
                 btnConnect.text = "Stop VPN"
-                tvStatus.text = "Status: Connected (WireGuard)"
+                tvStatus.text = "Status: Connected"
             } else {
                 btnConnect.text = "Start VPN"
                 tvStatus.text = "Status: Disconnected"
@@ -117,14 +138,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun logMessage(message: String) {
+    fun logMessage(message: String) {
         runOnUiThread {
-            Log.d("VPN", message)
+            Log.d(TAG, message)
             tvLog.text = "${tvLog.text}\n$message"
             // Auto-scroll to bottom
-            val scrollView = findViewById<ScrollView>(R.id.svLog)
-            scrollView?.post {
-                scrollView.fullScroll(ScrollView.FOCUS_DOWN)
+            scrollView.post {
+scrollView.fullScroll(ScrollView.FOCUS_DOWN)
             }
         }
     }

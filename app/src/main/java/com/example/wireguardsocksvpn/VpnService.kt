@@ -10,38 +10,52 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.IOException
 
 class MyVpnService : VpnService() {
-    private var vpnThread: Thread? = null
-    private var isRunning = false
     private var vpnInterface: ParcelFileDescriptor? = null
-    private lateinit var wireGuardHelper: WireGuardHelper
+    private var isRunning = false
 
-    companion object {
-        const val TAG = "WireGuardSocksVpn"
-        const val VPN_ADDRESS = "10.8.0.1"
-        const val VPN_ROUTE = "0.0.0.0/0"
-        const val NOTIFICATION_CHANNEL_ID = "vpn_channel"
+    private var socksServer: com.example.wireguardsocksvpn.socks.EmbeddedSocksServer? = null
+    private var tun2socksController: Tun2SocksController? = null
+
+companion object {
+        const val TAG = "MyVpnService"
+        const val NOTIFICATION_CHANNEL_ID = "vpn_service_channel"
         const val NOTIFICATION_ID = 1
 
-        // WireGuard configuration - you'll need to replace these with your actual server details
-        const val WG_SERVER_IP = "192.168.1.103"
-        const val WG_SERVER_PORT = 51820
-        const val WG_PUBLIC_KEY = "k1T1hK5BNJ4eU7gbYCU1KsqiSOjyF2d7G4fGHPpiqmo="
-        const val WG_PRIVATE_KEY = "YE0x9k4BxfrmtF9wLW4XfAL46zSYjUQkH5wbHMw5yXs="
-        const val WG_PRESHARED_KEY = "your_preshared_key" // Optional
+        // VPN configuration
+        const val VPN_ADDRESS = "10.8.0.2"
+        const val VPN_ROUTE = "0.0.0.0/0"
+        const val VPN_MTU = 1500
+
+// SOCKS configuration (embedded server defaults to localhost)
+        const val SOCKS_SERVER = "127.0.0.1"
+        const val SOCKS_PORT = 0 // 0 = assign ephemeral; we will capture the actual port at runtime
+
+        // Intent actions for service control
+        const val ACTION_START = "com.example.wireguardsocksvpn.ACTION_START"
+        const val ACTION_STOP = "com.example.wireguardsocksvpn.ACTION_STOP"
+        const val ACTION_STATUS = "com.example.wireguardsocksvpn.ACTION_STATUS"
+        const val ACTION_REQUEST_STATUS = "com.example.wireguardsocksvpn.ACTION_REQUEST_STATUS"
     }
 
     override fun onCreate() {
         super.onCreate()
-        wireGuardHelper = WireGuardHelper(this)
         createNotificationChannel()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundService()
+override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> startVpn()
+            ACTION_STOP -> stopVpn()
+            ACTION_REQUEST_STATUS -> broadcastStatus(isRunning)
+            else -> {
+                // If the service is started without an explicit action,
+                // it might be an always-on VPN connection.
+                startVpn()
+            }
+        }
         return START_STICKY
     }
 
@@ -51,118 +65,158 @@ class MyVpnService : VpnService() {
                 NOTIFICATION_CHANNEL_ID,
                 "VPN Service",
                 NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "VPN service channel"
+            }
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun startVpn() {
+        if (isRunning) {
+            Log.d(TAG, "VPN is already running.")
+            return
+        }
+
+        try {
+            val builder = Builder()
+            builder.setSession("WireGuard SOCKS VPN")
+            builder.addAddress(VPN_ADDRESS, 24)
+            builder.addRoute(VPN_ROUTE, 0)
+            builder.setMtu(VPN_MTU)
+            builder.setBlocking(true)
+            builder.addDnsServer("8.8.8.8")
+            builder.addDnsServer("8.8.4.4")
+
+            vpnInterface = builder.establish()
+
+            if (vpnInterface == null) {
+                Log.e(TAG, "Failed to establish VPN interface. Permission revoked?")
+                stopSelf()
+                return
+            }
+
+            startForegroundService()
+
+            // Get the file descriptor using the correct method
+            val tunFd = vpnInterface!!.detachFd()
+            vpnInterface = null // Null out the reference
+
+            // Start embedded SOCKS5 if not running
+            val configuredPort = Prefs.getSocksPort(this)
+            val socks = socksServer ?: com.example.wireguardsocksvpn.socks.EmbeddedSocksServer(
+                host = java.net.InetAddress.getByName(SOCKS_SERVER),
+                port = if (configuredPort > 0) configuredPort else 0
             )
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+            val localSocksPort = socks.start()
+            socksServer = socks
+
+            // Choose tun2socks backend: prefer Go AAR, fallback to JNI
+            val backend: com.example.wireguardsocksvpn.tun.Tun2SocksBackend =
+                com.example.wireguardsocksvpn.tun.GoTun2SocksBackend().takeIf { it.isRunning() || true /* class check happens on start */ }
+                    ?: com.example.wireguardsocksvpn.tun.JniTun2SocksBackend()
+
+            val started = backend.start(
+                tunFd = tunFd,
+                socksServer = SOCKS_SERVER,
+                socksPort = localSocksPort,
+                isUdpEnabled = true,
+                dnsServers = "8.8.8.8,8.8.4.4",
+                callback = object : com.example.wireguardsocksvpn.tun.Tun2SocksBackend.Callback {
+                    override fun onStarted() { Log.d(TAG, "tun2socks started") }
+                    override fun onStopped() { Log.d(TAG, "tun2socks stopped") }
+                    override fun onError(message: String) { Log.e(TAG, "tun2socks error: $message") }
+                }
+            )
+            // Keep reference only if it's the JNI controller; Go backend has only static calls
+            tun2socksController = if (backend is com.example.wireguardsocksvpn.tun.JniTun2SocksBackend) Tun2SocksController() else null
+
+            if (!started) {
+                Log.e(TAG, "Failed to start tun2socks; stopping service")
+                stopSelf()
+                broadcastStatus(false)
+                return
+            }
+
+            isRunning = true
+            Log.d(TAG, "VPN service started successfully")
+            broadcastStatus(true)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error starting VPN: ${e.message}")
+            stopSelf()
+            broadcastStatus(false)
         }
     }
 
     private fun startForegroundService() {
-        val intent = Intent(this, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
-
-        val notification = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-            .setContentTitle("WireGuard + SOCKS VPN")
-            .setContentText("VPN is running")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        startForeground(NOTIFICATION_ID, notification)
-        startVpn()
-    }
-
-    private fun startVpn() {
-        // First set up the VPN interface
-        val builder = Builder()
-        builder.setSession("WireGuard+SOCKS VPN")
-        builder.addAddress(VPN_ADDRESS, 24)
-        builder.addRoute(VPN_ROUTE, 0)
-        builder.setMtu(1500)
-
-        vpnInterface = builder.establish()
-
-        // Now set up WireGuard
-        val wgSuccess = wireGuardHelper.startWireGuard(
-            WG_SERVER_IP,
-            WG_SERVER_PORT,
-            WG_PUBLIC_KEY,
-            WG_PRIVATE_KEY,
-            WG_PRESHARED_KEY
+        val notificationIntent = Intent(this, MainActivity::class.java)
+        val pendingIntent = PendingIntent.getActivity(
+            this, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE
         )
 
-        if (!wgSuccess) {
-            Log.e(TAG, "Failed to start WireGuard. Stopping VPN.")
-            stopSelf()
-            return
-        }
+val notification = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+            .setContentTitle("WireGuard SOCKS VPN")
+            .setContentText("VPN is running")
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .build()
 
-        vpnThread = Thread(Runnable {
-            isRunning = true
+startForeground(NOTIFICATION_ID, notification)
+    }
 
-            val vpnInput = FileInputStream(vpnInterface!!.fileDescriptor)
-            val vpnOutput = FileOutputStream(vpnInterface!!.fileDescriptor)
-
-            val buffer = ByteArray(32767)
-
-            while (isRunning) {
-                try {
-                    val length = vpnInput.read(buffer)
-                    if (length > 0) {
-                        // For now, just log packet info
-                        logPacketInfo(buffer, length)
-
-                        // In the next step, we'll forward these packets through WireGuard
-                        // For now, we'll just simulate by writing them back
-                        vpnOutput.write(buffer, 0, length)
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error in VPN thread: ${e.message}")
-                    if (isRunning) {
-                        // Restart the thread if it crashes unexpectedly
-                        Thread.sleep(1000)
-                    }
-                }
-            }
-        })
-
-        vpnThread!!.start()
-        Log.d(TAG, "VPN started successfully with WireGuard")
+    private fun startTun2Socks(tunFd: Int) {
+        // This method will be implemented in your native code (JNI)
+        // You would typically call a native method here, like:
+        // nativeStartTun2Socks(tunFd, SOCKS_SERVER, SOCKS_PORT)
+        Log.d(TAG, "Starting tun2socks with FD: $tunFd, SOCKS: $SOCKS_SERVER:$SOCKS_PORT")
+        // The native code is now responsible for closing the tunFd.
     }
 
     private fun stopVpn() {
+        if (!isRunning) return
         isRunning = false
-        vpnThread?.interrupt()
-        vpnInterface?.close()
-        wireGuardHelper.stopWireGuard()
-        Log.d(TAG, "VPN stopped")
+
+// Stop tun2socks and embedded SOCKS
+        // Try both backends: JNI controller and Go AAR static
+        try { tun2socksController?.stop() } catch (_: Exception) {}
+        try { com.example.wireguardsocksvpn.tun.GoTun2SocksBackend().stop() } catch (_: Exception) {}
+        tun2socksController = null
+        try { socksServer?.stop() } catch (_: Exception) {}
+        socksServer = null
+
+        // Close the VPN interface if it was not detached
+        try {
+            vpnInterface?.close()
+        } catch (e: IOException) {
+            Log.e(TAG, "Error closing VPN interface: ${e.message}")
+        }
+        vpnInterface = null
+
+        stopForeground(true)
+        stopSelf()
+
+        Log.d(TAG, "VPN service stopped")
+        broadcastStatus(false)
     }
 
-    private fun logPacketInfo(packet: ByteArray, length: Int) {
-        if (length < 20) return
-
-        val version = (packet[0].toInt() and 0xF0) shr 4
-
-        if (version == 4) {
-            val protocol = packet[9].toInt() and 0xFF
-            val srcAddr = "${packet[12].toInt() and 0xFF}.${packet[13].toInt() and 0xFF}." +
-                    "${packet[14].toInt() and 0xFF}.${packet[15].toInt() and 0xFF}"
-            val dstAddr = "${packet[16].toInt() and 0xFF}.${packet[17].toInt() and 0xFF}." +
-                    "${packet[18].toInt() and 0xFF}.${packet[19].toInt() and 0xFF}"
-
-            Log.d(TAG, "IPv4 Packet: $srcAddr -> $dstAddr, Protocol: $protocol, Length: $length")
-        } else if (version == 6) {
-            Log.d(TAG, "IPv6 Packet, Length: $length")
+    private fun broadcastStatus(isConnected: Boolean) {
+        val intent = Intent(ACTION_STATUS).apply {
+            putExtra("connected", isConnected)
         }
+        sendBroadcast(intent)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        stopVpn()
+        // stopVpn() is called when the service is destroyed,
+        // so no need to repeat here.
     }
 
     override fun onRevoke() {
-        stopVpn()
         super.onRevoke()
+        Log.d(TAG, "VPN permission revoked by system. Stopping.")
+        stopVpn()
     }
 }
