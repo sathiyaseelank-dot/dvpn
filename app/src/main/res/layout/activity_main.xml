@@ -46,6 +46,20 @@
         android:layout_marginTop="24dp"
         android:text="Status: Disconnected"/>
 
+    <TextView
+        android:id="@+id/tvTun2SocksStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Tun2Socks: Inactive"/>
+
+    <TextView
+        android:id="@+id/tvWireGuardStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="WireGuard: Inactive"/>
+
     <ScrollView
         android:id="@+id/svLog"
         android:layout_width="match_parent"
