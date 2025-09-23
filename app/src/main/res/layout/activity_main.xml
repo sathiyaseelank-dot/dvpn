@@ -5,33 +5,38 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="24dp"
-    android:gravity="center"
+    android:padding="16dp"
     tools:context=".MainActivity">
 
+    <!-- Header -->
     <TextView
         android:id="@+id/tvTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="WireGuard + SOCKS VPN"
-        android:textSize="20sp"
+        android:text="dVPN"
+        android:textSize="24sp"
         android:textStyle="bold"
-        android:layout_marginBottom="32dp"/>
+        android:layout_marginBottom="16dp"/>
 
-<LinearLayout
-        android:layout_width="wrap_content"
+    <!-- Primary actions -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal">
-        <Button
+
+<com.google.android.material.button.MaterialButton
             android:id="@+id/btnConnect"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:text="Start VPN"
             android:textAllCaps="false"/>
+
         <View
             android:layout_width="12dp"
             android:layout_height="wrap_content" />
-        <Button
+
+<com.google.android.material.button.MaterialButton
             android:id="@+id/btnSettings"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -39,48 +44,81 @@
             android:textAllCaps="false"/>
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvStatus"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:text="Status: Disconnected"/>
-
-    <TextView
-        android:id="@+id/tvTun2SocksStatus"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="Tun2Socks: Inactive"/>
-
-    <TextView
-        android:id="@+id/tvWireGuardStatus"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="WireGuard: Inactive"/>
-
-    <ScrollView
-        android:id="@+id/svLog"
+    <!-- Status card -->
+<com.google.android.material.card.MaterialCardView
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="24dp"
-        android:layout_weight="1"
-        android:background="@android:color/darker_gray"
-        android:fadeScrollbars="false"
-        android:padding="8dp">
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp" >
 
-        <TextView
-            android:id="@+id/tvLog"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:padding="4dp"
-            android:scrollbars="vertical"
-            android:text="Log will appear here..."
-            android:textColor="#FFFFFF"
-            android:textSize="12sp" />
-    </ScrollView>
+            android:orientation="vertical"
+            android:padding="16dp">
 
+            <TextView
+                android:id="@+id/tvStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Status: Disconnected"
+                android:textStyle="bold"
+                android:textSize="16sp"/>
+
+            <TextView
+                android:id="@+id/tvTun2SocksStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Tun2Socks: Inactive"/>
+
+            <TextView
+                android:id="@+id/tvWireGuardStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="WireGuard: Inactive"/>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Log section -->
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="Log"/>
+
+    <com.google.android.material.card.MaterialCardView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="8dp"
+        android:layout_weight="1">
+
+        <ScrollView
+            android:id="@+id/svLog"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fadeScrollbars="false"
+            android:padding="8dp">
+
+            <TextView
+                android:id="@+id/tvLog"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:padding="4dp"
+                android:scrollbars="vertical"
+                android:text="Log will appear here..."
+                android:textColor="#222222"
+                android:textSize="12sp" />
+        </ScrollView>
+    </com.google.android.material.card.MaterialCardView>
+
+<com.google.android.material.button.MaterialButton
+        android:id="@+id/btnClearLog"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Clear Log"
+        android:textAllCaps="false"/>
 
 </LinearLayout>

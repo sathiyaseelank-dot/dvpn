@@ -62,7 +62,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        registerReceiver(vpnStatusReceiver, IntentFilter(MyVpnService.ACTION_STATUS))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(vpnStatusReceiver, IntentFilter(MyVpnService.ACTION_STATUS), Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(vpnStatusReceiver, IntentFilter(MyVpnService.ACTION_STATUS))
+        }
+
         // Request the current status from the VpnService
         val statusIntent = Intent(this, MyVpnService::class.java).apply {
             action = MyVpnService.ACTION_REQUEST_STATUS

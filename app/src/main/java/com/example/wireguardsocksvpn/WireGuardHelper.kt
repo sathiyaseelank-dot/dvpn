@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 
@@ -20,6 +21,8 @@ class WireGuardHelper(private val context: Context) {
         return true
     }
 
+    private var process: Process? = null
+
     fun startWireGuard(
         serverIp: String,
         serverPort: Int,
@@ -27,12 +30,42 @@ class WireGuardHelper(private val context: Context) {
         privateKey: String,
         presharedKey: String? = null
     ): Boolean {
-        Log.d(TAG, "startWireGuard(): no-op stub for $serverIp:$serverPort")
-        return true
+        val config = """
+            [Interface]
+            PrivateKey = $privateKey
+            Address = 10.8.0.2/24
+            DNS = 8.8.8.8
+            
+            [Peer]
+            PublicKey = $publicKey
+            Endpoint = $serverIp:$serverPort
+            AllowedIPs = 0.0.0.0/0
+            """.trimIndent()
+
+        val configFile = File(context.cacheDir, "wg0.conf")
+        configFile.writeText(config)
+
+        val command = listOf(
+            "${context.applicationInfo.nativeLibraryDir}/wireguard-go",
+            "wg0",
+            "-f",
+            "--config",
+            configFile.absolutePath
+        )
+
+        return try {
+            val processBuilder = ProcessBuilder(command)
+            process = processBuilder.start()
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start wireguard-go: ${e.message}")
+            false
+        }
     }
 
     fun stopWireGuard(): Boolean {
-        Log.d(TAG, "stopWireGuard(): no-op stub")
+        process?.destroy()
+        process = null
         return true
     }
 

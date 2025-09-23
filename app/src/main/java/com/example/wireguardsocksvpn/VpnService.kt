@@ -12,6 +12,9 @@ import androidx.core.app.NotificationCompat
 import com.example.wireguardsocksvpn.socks.EmbeddedSocksServer
 import com.example.wireguardsocksvpn.tun.Tun2SocksBackend
 import com.example.wireguardsocksvpn.tun.GoTun2SocksBackend
+import com.example.wireguardsocksvpn.wg.WireGuardServerEngine
+import com.example.wireguardsocksvpn.wg.RealWireGuardServerEngine
+import com.example.wireguardsocksvpn.wg.StubWireGuardServerEngine
 import android.system.Os
 import android.system.ErrnoException
 
@@ -21,6 +24,8 @@ class MyVpnService : VpnService() {
 
     private var isRunning = false
     private var tun2socksState: String = "Inactive"
+    private var wireguardState: String = "Inactive"
+    private var wgEngine: WireGuardServerEngine? = null
 
     // TUN ownership: we detach the fd and hand it to the backend. Keep a copy for best-effort close.
     private var tunFd: Int = -1
@@ -92,10 +97,27 @@ class MyVpnService : VpnService() {
             socksServer = EmbeddedSocksServer(port = socksPort)
             val localSocksPort = socksServer!!.start()
 
-            // 2) Establish TUN and hand fd to go-tun2socks backend
+            // 2) Establish TUN and hand fd to backends
             tunFd = buildTunInterface()
 
-            // 3) Start tun2socks via gomobile AAR (gotun2socks)
+            // 3) Optionally start WireGuard (if configured and available)
+            val wgPriv = Prefs.getWgPrivateKey(this).trim()
+            if (wgPriv.isNotEmpty()) {
+                val peers = Prefs.parsePeers(Prefs.getWgPeersRaw(this)).map {
+                    com.example.wireguardsocksvpn.wg.WireGuardServerEngine.Peer(it.publicKey, it.allowedIps)
+                }
+                val cfg = com.example.wireguardsocksvpn.wg.WireGuardServerEngine.Config(
+                    privateKey = wgPriv,
+                    listenPort = Prefs.getWgListenPort(this),
+                    peers = peers
+                )
+                wgEngine = try { RealWireGuardServerEngine(this) } catch (_: Throwable) { StubWireGuardServerEngine() }
+                val wgOk = wgEngine!!.start(cfg, tunFd)
+                wireguardState = if (wgOk) "Active" else "Error"
+                broadcastStatus()
+            }
+
+            // 4) Start tun2socks via gomobile AAR (gotun2socks)
             tun2socksBackend = GoTun2SocksBackend()
             val started = tun2socksBackend!!.start(
                 tunFd = tunFd,
@@ -141,6 +163,11 @@ class MyVpnService : VpnService() {
             Log.e(TAG, "Error stopping tun2socks: ${e.message}", e)
         }
         try {
+            wgEngine?.stop()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping WireGuard: ${e.message}", e)
+        }
+        try {
             socksServer?.stop()
         } catch (e: Exception) {
             Log.e(TAG, "Error stopping SOCKS server: ${e.message}", e)
@@ -153,6 +180,8 @@ class MyVpnService : VpnService() {
         tunFd = -1
 
         tun2socksBackend = null
+        wgEngine = null
+        wireguardState = "Inactive"
         socksServer = null
 
         stopForeground(true)
@@ -163,7 +192,7 @@ class MyVpnService : VpnService() {
     private fun broadcastStatus() {
         val intent = Intent(ACTION_STATUS).apply {
             putExtra("connected", isRunning)
-            putExtra("wireguard_status", "Inactive")
+            putExtra("wireguard_status", wireguardState)
             putExtra("tun2socks_status", tun2socksState)
         }
         sendBroadcast(intent)

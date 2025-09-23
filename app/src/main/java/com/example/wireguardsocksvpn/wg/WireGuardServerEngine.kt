@@ -8,7 +8,7 @@ interface WireGuardServerEngine {
         val peers: List<Peer>
     )
 
-    fun start(config: Config): Boolean
+    fun start(config: Config, tunFd: Int): Boolean
     fun stop()
     fun isRunning(): Boolean
 }
