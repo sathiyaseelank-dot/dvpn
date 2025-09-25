@@ -3,5 +3,6 @@
   <component name="VcsDirectoryMappings">
     <mapping directory="$PROJECT_DIR$" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/outline-go-tun2socks" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/wireguard-go" vcs="Git" />
   </component>
 </project>
