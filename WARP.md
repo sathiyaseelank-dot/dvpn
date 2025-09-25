@@ -100,7 +100,7 @@ Go mobile AAR (go-tun2socks + WireGuard server stub)
   - engine_gotun2socks.go: Real go-tun2socks integration behind the build tag got2socks.
 
 Build AAR (stub only, no external deps)
-- Prereqs: Go >= 1.22 (module currently declares go 1.24), install gomobile and run gomobile init; Android SDK/NDK available in env
+- Prereqs: Go >= 1.22 (module currently declares go 1.22), install gomobile and run gomobile init; Android SDK/NDK available in env
 - Command:
   - gomobile bind -target=android -androidapi 24 -javapkg org.gotun2socks -o gotun2socks.aar ./go-mobile
 
