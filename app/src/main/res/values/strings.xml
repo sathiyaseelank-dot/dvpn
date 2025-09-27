@@ -8,4 +8,10 @@
     <string name="status_connected">Status: Connected</string>
     <string name="btn_start_vpn">Start VPN</string>
     <string name="status_disconnected">Status: Disconnected</string>
+        <!-- ... other strings ... -->
+        <string name="log_vpn_status_received">VPN status received: connected=%s, tun2socks=%s,
+            wireguard=%s
+        </string>
+        <string name="tun2socks_status_format">Tun2Socks: %s</string>
+        <string name="wireguard_status_format">WireGuard: %s</string>
 </resources>
